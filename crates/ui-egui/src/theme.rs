@@ -382,9 +382,10 @@ const SCRIPT_PROBES: &[(char, &str)] = &[
 /// Japanese-locale machine would be drawn with the Japanese face. The interface language is the
 /// better signal, so the probe for its script comes first — kana for Japanese, a Han character for
 /// the Chinese catalogs. Both scripts are registered, so file, layer and template names in the
-/// other one still render; then [`SCRIPT_PROBES`], then Hangul, since the Japanese and Chinese faces
-/// may lack it (Hiragino Sans on macOS has none). The web build has no system fonts
-/// and installs nothing.
+/// other one still render, and a simplified-only hanzi is probed after them: names are not in the
+/// interface language, and the faces those probes picked may lack the simplified forms. Then
+/// [`SCRIPT_PROBES`], then Hangul, since the Japanese and Chinese faces may lack it (Hiragino Sans
+/// on macOS has none). The web build has no system fonts and installs nothing.
 fn install_script_fallbacks(family_fonts: &mut FontDefinitions, language: &str) -> Vec<String> {
     #[cfg(target_arch = "wasm32")]
     {
@@ -401,11 +402,15 @@ fn install_script_fallbacks(family_fonts: &mut FontDefinitions, language: &str) 
         // face (Unifont) that also covers Arabic or Indic text but can't shape it, so the
         // script-specific faces must be registered ahead of it. A face already seen is skipped.
         const HANGUL: (char, &str) = ('한', "korean-system");
+        // A layer or file named in Simplified Chinese (测试) drew boxes in an English interface:
+        // the Japanese face found for kana covers the Han probe 文, so it was the only CJK face
+        // registered. Probed last among the CJK faces, so it only adds a face when those lack 测.
+        const SIMPLIFIED_NAMES: (char, &str) = (SIMPLIFIED_HAN, "chinese-simplified-system");
         // Han text follows the interface language, not the operating system's locale.
         fonts::set_cjk_locale(cjk_locale(language));
         let base = fonts::resolve("Inter", "Regular").face;
         let han = (han_probe(language), "chinese-system");
-        let cjk = if is_chinese(language) { [han, KANA] } else { [KANA, han] };
+        let cjk = if is_chinese(language) { [han, KANA, SIMPLIFIED_NAMES] } else { [KANA, han, SIMPLIFIED_NAMES] };
         let mut names = Vec::new();
         let mut seen = Vec::new();
         for &(probe, name) in cjk.iter().chain(SCRIPT_PROBES).chain(std::iter::once(&HANGUL)) {
@@ -443,13 +448,19 @@ fn cjk_locale(language: &str) -> &str {
 }
 
 /// The Han character that picks the Chinese fallback face. A Simplified Chinese interface asks for
-/// a simplified-only hanzi: a Japanese face covers the shared ideographs (文) but not 页, 选 or 删,
+/// a simplified-only hanzi: a Japanese face covers the shared ideographs (文) but not 测, 选 or 删,
 /// and the fallback takes a face already loaded first, so the Japanese face loaded for kana would
 /// draw the Chinese interface with boxes (#1141).
 #[cfg(not(target_arch = "wasm32"))]
 fn han_probe(language: &str) -> char {
-    if language == "zh-hans" { '页' } else { '文' }
+    if language == "zh-hans" { SIMPLIFIED_HAN } else { '文' }
 }
+
+/// A simplified-only hanzi that Japanese faces lack (Japanese writes 測). Not 页: Noto Sans JP
+/// covers it, and outside a Chinese locale the Japanese families are tried first, so a probe of
+/// 页 picked Noto Sans JP, which still draws 测试 and 图层 as boxes.
+#[cfg(not(target_arch = "wasm32"))]
+const SIMPLIFIED_HAN: char = '测';
 
 /// Whether `language` is one of the Chinese catalogs.
 #[cfg(not(target_arch = "wasm32"))]
@@ -600,18 +611,39 @@ mod script_font_tests {
     /// so it became the Chinese fallback too, without the simplified-only hanzi.
     #[test]
     fn simplified_chinese_interface_draws_simplified_hanzi_after_another_language() {
+        // Simplified-only hanzi of the zh-hans catalog (选择, 删除, 图层, 设置, 导入, 页面).
+        let drawable = boxed_but_installed(&["en", "zh-hans"], "选删层设导页");
+        assert!(drawable.is_empty(), "an installed face covers {drawable}, but the Simplified Chinese interface draws boxes");
+    }
+
+    /// A layer, item or comp named in Simplified Chinese (测试) was drawn with boxes in an English
+    /// interface: the Japanese face registered for kana covers the Han probe (文), so no Chinese
+    /// face was registered, and the Japanese face lacks the simplified-only hanzi. Names are not
+    /// in the interface language, so every interface needs them.
+    #[test]
+    fn simplified_chinese_names_draw_in_every_interface_language() {
+        // Simplified-only hanzi as they come in names (测试, 图层, 视频, 动画, 页面).
+        for language in ["en", "ja", "zh-hant"] {
+            let drawable = boxed_but_installed(&[language], "测试图层视频动画页");
+            assert!(drawable.is_empty(), "an installed face covers {drawable}, but the {language} interface draws boxes");
+        }
+    }
+
+    /// The characters of `text` drawn as the replacement box in the Proportional family once the
+    /// fonts of each of `languages` were installed in turn, keeping only those an installed face
+    /// covers (a machine without a Chinese font has nothing to draw them with).
+    fn boxed_but_installed(languages: &[&str], text: &str) -> String {
         let ctx = egui::Context::default();
         let tokens = super::Tokens::for_kind(super::ThemeKind::Dark);
-        super::install(&ctx, &tokens, "en");
-        super::install(&ctx, &tokens, "zh-hans");
+        for language in languages {
+            super::install(&ctx, &tokens, language);
+        }
         let mut out = ctx.run_ui(egui::RawInput::default(), |_| {});
         out.textures_delta.clear();
         let font = egui::FontId::new(13.0, egui::FontFamily::Proportional);
         let missing: String = ctx.fonts_mut(|fonts| {
             let replacement = fonts.layout_no_wrap("\u{10ffff}".into(), font.clone(), egui::Color32::WHITE).rows[0].glyphs[0].uv_rect;
-            // Simplified-only hanzi of the zh-hans catalog (选择, 删除, 图层, 设置, 导入, 页面).
-            "选删层设导页"
-                .chars()
+            text.chars()
                 .filter(|ch| {
                     let uv = fonts.layout_no_wrap(ch.to_string(), font.clone(), egui::Color32::WHITE).rows[0].glyphs[0].uv_rect;
                     (uv.min, uv.max) == (replacement.min, replacement.max)
@@ -619,8 +651,7 @@ mod script_font_tests {
                 .collect()
         });
         // Asked after the layout: the coverage lookup itself loads a face with these hanzi.
-        let drawable: String = missing.chars().filter(|&ch| installed(ch)).collect();
-        assert!(drawable.is_empty(), "an installed face covers {drawable}, but the Simplified Chinese interface draws boxes");
+        missing.chars().filter(|&ch| installed(ch)).collect()
     }
 
     /// egui shapes each run of one face: Arabic letters take their joined forms, and an Arabic

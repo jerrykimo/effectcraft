@@ -45,7 +45,11 @@ interface; Arabic and Hebrew text *in layers* is supported through its Middle Ea
   (`match_system_uses_the_system_language_where_there_is_a_catalog`).
 - **Fonts:** no bundled CJK font; the UI installs system fallbacks probed by script (Kana, Han,
   Arabic, Hebrew, Devanagari, Bengali, Gurmukhi, Gujarati, Tamil, Telugu, Kannada, Malayalam,
-  Thai and Hangul: `crates/ui-egui/src/theme.rs`; the Hangul probe was added for #599, closed). The web build has no system fonts.
+  Thai and Hangul: `crates/ui-egui/src/theme.rs`; the Hangul probe was added for #599, closed).
+  A simplified-only hanzi (测) is probed in every interface language, so layer, item and file
+  names in Simplified Chinese draw in an English or Japanese interface too; on macOS the
+  Simplified face is Hiragino Sans GB or Heiti SC, since PingFang sits outside the scanned
+  font folders. The web build has no system fonts.
 - **Script support in the interface:** egui draws text without complex shaping or right-to-left
   layout, so an Arabic or Hindi interface would render unshaped and left to right. **In text
   layers** (`crates/text`) shaping (harfrust), bidi (UAX #9), vertical text and Tate-Chu-Yoko
@@ -107,3 +111,4 @@ can give; none has had it.
 | 2026-10-10 | major | First localization parity document: catalog rows counted for all six languages, the twelve-language table, After Effects' 11 shipped languages from its bundle |
 | 2026-10-11 | minor | Ukrainian panel catalog brought level with the Chinese ones (495 of 496 rows, counted at this commit); its share rises to ≈ 29%. The other languages' panel counts are the 10 October measurement |
 | 2026-10-13 | minor | Effect names and the generated Effect menu leave English: `i18n/effects.rs` adds 306 rows keyed by effect id (Simplified Chinese, from After Effects 2026's interface and Adobe's Chinese documentation for the `CC` series) and the 21 category names. Parameter names are still English; no other language has rows |
+| 2026-10-15 | minor | Simplified Chinese names (测试, 图层) no longer draw as boxes in an English or Japanese interface: a simplified-only Han probe registers a Chinese face after the Japanese one, and the Simplified family list gains macOS's Hiragino Sans GB and Heiti SC |
